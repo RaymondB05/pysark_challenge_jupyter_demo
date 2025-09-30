@@ -1,7 +1,7 @@
 # Time-Aware Feature Engineering for Recommendation Systems - Online Demo
 
-[![Binder](https://mybinder.org/badge_logo.svg)](https://mybinder.org/v2/gh/VOTRE_USERNAME/VOTRE_REPO/HEAD?filepath=Time_Aware_Feature_Engineering.ipynb)
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/VOTRE_USERNAME/VOTRE_REPO/blob/main/Time_Aware_Feature_Engineering.ipynb)
+[![Binder](https://mybinder.org/badge_logo.svg)](https://mybinder.org/v2/gh/RaymondB05/pysark_challenge_jupyter_demo/HEAD?filepath=Time_Aware_Feature_Engineering.ipynb)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/RaymondB05/pysark_challenge_jupyter_demo/blob/main/Time_Aware_Feature_Engineering.ipynb)
 
 ## 🎯 Live Demo Options
 

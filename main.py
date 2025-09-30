@@ -5,6 +5,43 @@ from pyspark.sql.types import TimestampType
 from datetime import datetime, timedelta
 
 # -------------------------------
+# Configuration pour Dataset Amazon
+# -------------------------------
+print("\n📊 Chargement du dataset CSV...")
+
+# Configuration optimisée pour le dataset Amazon
+CSV_FILE_PATH = "data/amazon.csv"        # Votre fichier Amazon CSV
+USER_COLUMN = "user_id"                  # Colonne utilisateur dans Amazon CSV
+PRODUCT_COLUMN = "product_id"            # Colonne produit dans Amazon CSV
+RATING_COLUMN = "rating"                 # Colonne rating dans Amazon CSV
+TIMESTAMP_COLUMN = None                  # Pas de timestamp - sera généré automatiquement
+
+# Options spécialisées pour dataset Amazon (ajustez selon vos besoins) :
+SAMPLE_SIZE = 3000                       # Limiter pour test initial - changez à None pour tout
+MIN_USER_INTERACTIONS = 1                # Filtrer utilisateurs (1 = garder tous)
+MIN_PRODUCT_INTERACTIONS = 1             # Filtrer produits (1 = garder tous)  
+RATING_FILTER_MIN = 0.0                  # Rating minimum accepté (0 pour Amazon)
+RATING_FILTER_MAX = 5.0                  # Rating maximum accepté
+EXPLODE_MULTI_USERS = True               # Exploser les lignes multi-utilisateurs Amazon
+REMOVE_INVALID_RATINGS = True            # Supprimer ratings non-numériques
+
+print("🔧 Configuration optimisée pour Amazon dataset:")
+print(f"   📊 Échantillonnage: {'Complet' if SAMPLE_SIZE is None else f'{SAMPLE_SIZE} lignes'}")
+print(f"   👥 Seuil utilisateur: min {MIN_USER_INTERACTIONS} interactions") 
+print(f"   📦 Seuil produit: min {MIN_PRODUCT_INTERACTIONS} interactions")
+print(f"   ⭐ Plage ratings: {RATING_FILTER_MIN} - {RATING_FILTER_MAX}")
+print(f"   🔧 Multi-utilisateurs: {'Activé' if EXPLODE_MULTI_USERS else 'Désactivé'}")
+print(f"   🧹 Nettoyage ratings: {'Activé' if REMOVE_INVALID_RATINGS else 'Désactivé'}")
+
+print("📋 Structure détectée du dataset Amazon:")
+print("   - user_id: Identifiants des utilisateurs")
+print("   - product_id: Identifiants des produits") 
+print("   - rating: Notes des produits (format décimal)")
+print("   - product_name: Noms des produits")
+print("   - review_content: Contenu des avis")
+print("   ⚠️  Pas de timestamp détecté - génération automatique")
+
+# -------------------------------
 # 1. Initialize Spark Session
 # -------------------------------
 import os
@@ -26,45 +63,406 @@ spark = SparkSession.builder \
 print("🚀 Spark Session initialisé avec succès!")
 
 # -------------------------------
-# 2. Extended sample interaction dataset
+# 2. CSV Dataset Loading and Validation
 # -------------------------------
-print("\n📊 Création du dataset d'exemple étendu...")
-
-# Dataset plus riche pour mieux tester les fonctionnalités
-data = [
-    # User 1 - Multiple interactions over several days
-    (1, 101, 5, "2025-09-10 10:22:00"),
-    (1, 104, 3, "2025-09-10 10:25:00"),  # Same session (5 min later)
-    (1, 102, 4, "2025-09-10 11:30:00"),  # New session (1h later)
-    (1, 101, 5, "2025-09-11 08:47:00"),  # Next day
-    (1, 103, 2, "2025-09-15 14:20:00"),  # 4 days later
-    (1, 104, 4, "2025-09-17 16:45:00"),  # 2 days later
+def load_and_validate_csv_dataset(csv_file_path="data/interactions.csv", 
+                                 user_col="user_id", 
+                                 product_col="product_id", 
+                                 rating_col="rating", 
+                                 timestamp_col=None):
+    """
+    Charge et valide un dataset CSV d'interactions utilisateur-produit
     
-    # User 2 - Different pattern
-    (2, 101, 4, "2025-09-11 09:10:00"),
-    (2, 103, 5, "2025-09-12 19:33:00"),
-    (2, 102, 3, "2025-09-12 19:40:00"),  # Same session
-    (2, 104, 4, "2025-09-16 12:15:00"),
+    Format CSV attendu:
+    - user_id: Identifiant utilisateur (entier)
+    - product_id: Identifiant produit (entier) 
+    - rating: Note donnée (1-5 ou similaire)
+    - timestamp: Horodatage au format YYYY-MM-DD HH:MM:SS ou similaire
+    """
+    import os
     
-    # User 3 - Less active
-    (3, 104, 2, "2025-09-13 21:15:00"),
-    (3, 102, 3, "2025-09-18 10:30:00"),
+    print(f"\n� Chargement du dataset CSV: {csv_file_path}")
     
-    # User 4 - Very active in short period
-    (4, 101, 5, "2025-09-14 08:00:00"),
-    (4, 102, 4, "2025-09-14 08:15:00"),
-    (4, 103, 3, "2025-09-14 08:20:00"),
-    (4, 104, 5, "2025-09-14 09:00:00"),  # New session after 40 min
-    (4, 105, 4, "2025-09-14 09:05:00"),
-]
+    # Vérifier si le fichier existe
+    if not os.path.exists(csv_file_path):
+        print(f"❌ Fichier non trouvé: {csv_file_path}")
+        print("\n� Génération d'un dataset d'exemple...")
+        
+        # Créer un dataset d'exemple si le fichier n'existe pas
+        create_sample_csv(csv_file_path)
+        print(f"✅ Dataset d'exemple créé: {csv_file_path}")
+    
+    try:
+        # Charger le CSV avec PySpark
+        df = spark.read.option("header", "true")\
+                      .option("inferSchema", "true")\
+                      .csv(csv_file_path)
+        
+        print(f"📊 Dataset chargé: {df.count()} lignes")
+        
+        # Valider les colonnes requises
+        required_columns = [user_col, product_col, rating_col]
+        if timestamp_col:
+            required_columns.append(timestamp_col)
+        
+        available_columns = df.columns
+        
+        print(f"📋 Colonnes disponibles: {available_columns}")
+        print(f"📋 Colonnes requises: {required_columns}")
+        
+        missing_columns = [col for col in required_columns if col not in available_columns]
+        if missing_columns:
+            raise ValueError(f"Colonnes manquantes: {missing_columns}")
+        
+        # Renommer seulement si nécessaire
+        if user_col != "user_id":
+            df = df.withColumnRenamed(user_col, "user_id")
+        if product_col != "product_id":
+            df = df.withColumnRenamed(product_col, "product_id") 
+        if rating_col != "rating":
+            df = df.withColumnRenamed(rating_col, "rating")
+        
+        # Traitement spécialisé pour format Amazon APRÈS le renommage
+        if EXPLODE_MULTI_USERS:
+            df = explode_amazon_format(df)
 
-columns = ["user_id", "product_id", "rating", "timestamp"]
-df = spark.createDataFrame(data, columns)
-df = df.withColumn("timestamp", F.col("timestamp").cast(TimestampType()))
+        
+        if timestamp_col and timestamp_col != "timestamp":
+            df = df.withColumnRenamed(timestamp_col, "timestamp")
+        else:
+            # Générer des timestamps synthétiques si pas de colonne timestamp
+            print("⚠️ Pas de colonne timestamp - génération de timestamps synthétiques...")
+            from pyspark.sql.functions import row_number, rand
+            from pyspark.sql.window import Window
+            from datetime import datetime, timedelta
+            
+            # Créer une fenêtre pour numéroter les lignes
+            window = Window.orderBy(rand())
+            df = df.withColumn("row_num", row_number().over(window))
+            
+            # Base date (il y a 30 jours)
+            base_timestamp = datetime.now() - timedelta(days=30)
+            base_timestamp_str = base_timestamp.strftime('%Y-%m-%d %H:%M:%S')
+            
+            # Générer des timestamps en ajoutant des minutes basées sur le numéro de ligne
+            base_timestamp_unix = F.unix_timestamp(F.lit(base_timestamp_str))
+            df = df.withColumn("timestamp", 
+                             F.from_unixtime(base_timestamp_unix + F.col("row_num") * 300))  # 300 sec = 5 min
+            df = df.drop("row_num")
+            
+            # Convertir en timestamp
+            df = df.withColumn("timestamp", F.col("timestamp").cast(TimestampType()))
+        
+        # Debug avant sélection
+        print(f"🔍 Colonnes disponibles avant sélection: {df.columns}")
+        sample_before_select = df.select("user_id", "product_id", "rating").limit(3).collect()
+        print(f"🔍 Échantillon avant sélection:")
+        for i, row in enumerate(sample_before_select):
+            print(f"   Ligne {i}: user_id={row.user_id}, product_id={row.product_id}, rating={row.rating}")
+        
+        # Sélectionner seulement les colonnes nécessaires
+        df = df.select("user_id", "product_id", "rating", "timestamp")
+        
+        # Debug après sélection
+        sample_after_select = df.limit(3).collect()
+        print(f"🔍 Échantillon après sélection:")
+        for i, row in enumerate(sample_after_select):
+            print(f"   Ligne {i}: user_id={row.user_id}, product_id={row.product_id}, rating={row.rating}")
+        
+        # Nettoyer et valider les données
+        df = clean_and_validate_data(df)
+        
+        return df
+        
+    except Exception as e:
+        print(f"❌ Erreur lors du chargement: {e}")
+        raise
 
-print(f"Dataset créé avec {df.count()} interactions")
-print("\n📋 Aperçu des données:")
-df.show(truncate=False)
+def explode_amazon_format(df):
+    """
+    Traite le format Amazon spécialisé où chaque ligne peut contenir plusieurs utilisateurs
+    """
+    print("🔧 Traitement du format Amazon multi-utilisateurs...")
+    
+    try:
+        # Les colonnes user_id contiennent potentiellement plusieurs IDs séparés par des virgules
+        from pyspark.sql.functions import split, explode, size, regexp_replace, trim
+        
+        initial_count = df.count()
+        
+        # Nettoyer et exploser la colonne user_id si elle contient plusieurs utilisateurs
+        # D'abord, vérifier s'il y a des virgules dans user_id
+        sample_user_ids = df.select("user_id").limit(10).collect()
+        has_multi_users = any(',' in str(row.user_id) if row.user_id else False for row in sample_user_ids)
+        
+        if has_multi_users:
+            print("   📊 Détection de multi-utilisateurs - explosion en cours...")
+            
+            # Debug: voir quelques exemples avant nettoyage
+            sample_before = df.select("user_id").limit(3).collect()
+            print(f"   🔍 Échantillon user_id avant nettoyage: {[row.user_id for row in sample_before]}")
+            
+            # Pas de nettoyage - utiliser directement la colonne
+            df_debug = df.withColumn("user_id_array", split(F.col("user_id"), ","))
+            sample_after_split = df_debug.select("user_id", "user_id_array").limit(2).collect()
+            print(f"   🔍 Après split:")
+            for row in sample_after_split:
+                print(f"      Original: {row.user_id}")
+                print(f"      Array: {row.user_id_array}")
+            
+            # Séparer par virgules directement sans nettoyage regex
+            
+            # Séparer par virgules et exploser
+            df = df.withColumn("user_id_array", split(F.col("user_id"), ","))
+            df = df.withColumn("user_id_exploded", explode(F.col("user_id_array")))
+            
+            # Debug après explosion
+            sample_exploded = df.select("user_id_exploded").limit(5).collect()
+            print(f"   🔍 Échantillon après explosion: {[row.user_id_exploded for row in sample_exploded]}")
+            
+            # Remplacer la colonne user_id par la version explosée
+            df = df.drop("user_id").withColumnRenamed("user_id_exploded", "user_id")
+            
+            # Nettoyer les espaces
+            df = df.withColumn("user_id", trim(F.col("user_id")))
+            
+            # Supprimer les lignes avec user_id vides
+            df = df.filter(F.col("user_id") != "")
+            df = df.filter(F.col("user_id").isNotNull())
+            
+            # Nettoyer les colonnes temporaires
+            df = df.drop("user_id_array")
+            
+            exploded_count = df.count()
+            print(f"   ✅ Explosion terminée: {initial_count} → {exploded_count} interactions")
+        else:
+            print("   📊 Format standard détecté - pas d'explosion nécessaire")
+        
+        return df
+        
+    except Exception as e:
+        print(f"   ⚠️ Erreur lors de l'explosion: {e}")
+        print("   🔄 Retour au format original...")
+        return df
+
+def clean_and_validate_data(df):
+    """
+    Nettoie et valide les données chargées
+    """
+    print("\n🧹 Nettoyage et validation des données...")
+    
+    initial_count = df.count()
+    
+    # Supprimer les lignes avec des valeurs nulles
+    df = df.dropna()
+    after_null_removal = df.count()
+    
+    if initial_count - after_null_removal > 0:
+        print(f"⚠️ {initial_count - after_null_removal} lignes avec valeurs nulles supprimées")
+    
+    # Convertir les types de données
+    try:
+        # Pour Amazon: garder user_id et product_id comme strings (ils sont alphanumériques)
+        # Essayer d'abord la conversion integer, si ça échoue garder string
+        user_sample = df.select("user_id").first()
+        product_sample = df.select("product_id").first()
+        
+        print(f"🔍 Échantillon user_id pour typage: {user_sample.user_id}")
+        print(f"🔍 Échantillon product_id pour typage: {product_sample.product_id}")
+        
+        # Tester si les IDs peuvent être convertis en entier
+        try:
+            int(user_sample.user_id)
+            df = df.withColumn("user_id", F.col("user_id").cast("integer"))
+            print("✅ user_id converti en integer")
+        except (ValueError, TypeError):
+            df = df.withColumn("user_id", F.col("user_id").cast("string"))
+            print("✅ user_id gardé comme string (alphanumerique)")
+            
+        try:
+            int(product_sample.product_id) 
+            df = df.withColumn("product_id", F.col("product_id").cast("integer"))
+            print("✅ product_id converti en integer")
+        except (ValueError, TypeError):
+            df = df.withColumn("product_id", F.col("product_id").cast("string"))
+            print("✅ product_id gardé comme string (alphanumerique)")
+            
+        df = df.withColumn("rating", F.col("rating").cast("double"))
+        
+        # Essayer de parser le timestamp avec différents formats
+        timestamp_formats = [
+            "yyyy-MM-dd HH:mm:ss",
+            "yyyy-MM-dd HH:mm:ss.SSS",
+            "MM/dd/yyyy HH:mm:ss",
+            "dd/MM/yyyy HH:mm:ss",
+            "yyyy-MM-dd"
+        ]
+        
+        timestamp_parsed = False
+        for fmt in timestamp_formats:
+            try:
+                df_temp = df.withColumn("timestamp", F.to_timestamp(F.col("timestamp"), fmt))
+                # Vérifier si le parsing a fonctionné
+                null_timestamps = df_temp.filter(F.col("timestamp").isNull()).count()
+                if null_timestamps == 0:
+                    df = df_temp
+                    timestamp_parsed = True
+                    print(f"✅ Timestamps parsés avec le format: {fmt}")
+                    break
+            except:
+                continue
+        
+        if not timestamp_parsed:
+            # Dernier recours: essayer le casting direct
+            df = df.withColumn("timestamp", F.col("timestamp").cast(TimestampType()))
+            
+    except Exception as e:
+        print(f"⚠️ Erreur de conversion de type: {e}")
+    
+    # Debug: vérifier quelques exemples avant filtrage
+    print("🔍 Exemples de données avant filtrage:")
+    df.select("user_id", "product_id", "rating", "timestamp").show(5, truncate=False)
+    
+    # Filtrer les valeurs aberrantes avec les paramètres configurés
+    if REMOVE_INVALID_RATINGS:
+        # Supprimer d'abord les ratings non-numériques
+        before_rating_filter = df.count()
+        df = df.filter(F.col("rating").isNotNull() & (F.col("rating").cast("double").isNotNull()))
+        after_rating_filter = df.count()
+        print(f"📊 Filtrage ratings: {before_rating_filter} → {after_rating_filter}")
+    
+    # Appliquer les filtres un par un pour identifier le problème
+    df_filtered = df.filter(F.col("user_id").isNotNull() & (F.col("user_id") != ""))
+    print(f"📊 Après filtrage user_id: {df_filtered.count()}")
+    
+    df_filtered = df_filtered.filter(F.col("product_id").isNotNull() & (F.col("product_id") != ""))
+    print(f"📊 Après filtrage product_id: {df_filtered.count()}")
+    
+    df_filtered = df_filtered.filter((F.col("rating") >= RATING_FILTER_MIN) & (F.col("rating") <= RATING_FILTER_MAX))
+    print(f"📊 Après filtrage rating range: {df_filtered.count()}")
+    
+    df = df_filtered.filter(F.col("timestamp").isNotNull())
+    print(f"📊 Après filtrage timestamp: {df.count()}")
+    
+    # Appliquer l'échantillonnage si configuré
+    if SAMPLE_SIZE is not None and df.count() > 0:
+        current_count = df.count()
+        if current_count > SAMPLE_SIZE:
+            fraction = min(1.0, SAMPLE_SIZE / current_count)
+            df = df.sample(fraction=fraction, seed=42).limit(SAMPLE_SIZE)
+            print(f"📊 Échantillonnage appliqué: {current_count} → {SAMPLE_SIZE} lignes")
+        else:
+            print(f"📊 Dataset plus petit que l'échantillon: {current_count} lignes conservées")
+    
+    final_count = df.count()
+    
+    if after_null_removal - final_count > 0:
+        print(f"⚠️ {after_null_removal - final_count} lignes avec valeurs aberrantes supprimées")
+    
+    print(f"✅ Dataset nettoyé: {final_count} interactions valides")
+    
+    # Filtrage avancé basé sur le nombre d'interactions
+    if MIN_USER_INTERACTIONS > 1 or MIN_PRODUCT_INTERACTIONS > 1:
+        print(f"\n🔧 Application des filtres avancés...")
+        
+        # Compter les interactions par utilisateur et produit
+        user_counts = df.groupBy("user_id").count().withColumnRenamed("count", "user_interaction_count")
+        product_counts = df.groupBy("product_id").count().withColumnRenamed("count", "product_interaction_count")
+        
+        # Appliquer les filtres
+        if MIN_USER_INTERACTIONS > 1:
+            valid_users = user_counts.filter(F.col("user_interaction_count") >= MIN_USER_INTERACTIONS)
+            df = df.join(valid_users.select("user_id"), "user_id", "inner")
+            print(f"   👥 Filtrage utilisateurs: min {MIN_USER_INTERACTIONS} interactions")
+        
+        if MIN_PRODUCT_INTERACTIONS > 1:
+            valid_products = product_counts.filter(F.col("product_interaction_count") >= MIN_PRODUCT_INTERACTIONS)
+            df = df.join(valid_products.select("product_id"), "product_id", "inner")
+            print(f"   📦 Filtrage produits: min {MIN_PRODUCT_INTERACTIONS} interactions")
+        
+        final_count_filtered = df.count()
+        print(f"   ✅ Dataset après filtrage: {final_count_filtered} interactions")
+    
+    # Afficher les statistiques du dataset final
+    print("\n📊 Statistiques du dataset final:")
+    print(f"👥 Utilisateurs uniques: {df.select('user_id').distinct().count()}")
+    print(f"📦 Produits uniques: {df.select('product_id').distinct().count()}")
+    
+    # Distribution des ratings
+    print("\n📊 Distribution des ratings:")
+    df.groupBy("rating").count().orderBy("rating").show()
+    
+    # Période temporelle
+    time_stats = df.select(F.min("timestamp").alias("debut"),
+                          F.max("timestamp").alias("fin")).collect()[0]
+    print(f"\n📅 Période: {time_stats['debut']} à {time_stats['fin']}")
+    
+    return df
+
+def create_sample_csv(file_path):
+    """
+    Crée un fichier CSV d'exemple si aucun n'est fourni
+    """
+    import os
+    import pandas as pd
+    from datetime import datetime, timedelta
+    import random
+    
+    # Créer le dossier si nécessaire
+    os.makedirs(os.path.dirname(file_path) if os.path.dirname(file_path) else '.', exist_ok=True)
+    
+    # Générer des données d'exemple
+    num_users = 100
+    num_products = 50
+    num_interactions = 3000
+    
+    interactions = []
+    base_date = datetime(2025, 8, 1)
+    
+    for i in range(num_interactions):
+        user_id = random.randint(1, num_users)
+        product_id = random.randint(1, num_products)
+        rating = random.choices([1, 2, 3, 4, 5], weights=[0.05, 0.1, 0.15, 0.35, 0.35])[0]
+        timestamp = base_date + timedelta(
+            days=random.randint(0, 30),
+            hours=random.randint(8, 23),
+            minutes=random.randint(0, 59),
+            seconds=random.randint(0, 59)
+        )
+        
+        interactions.append({
+            'user_id': user_id,
+            'product_id': product_id, 
+            'rating': rating,
+            'timestamp': timestamp.strftime('%Y-%m-%d %H:%M:%S')
+        })
+    
+    # Sauvegarder en CSV
+    df_sample = pd.DataFrame(interactions)
+    df_sample.to_csv(file_path, index=False)
+    
+    print(f"📝 Fichier d'exemple créé avec {len(interactions)} interactions")
+
+# Charger le dataset
+print("\n� Chargement du dataset CSV...")
+
+# Vous pouvez modifier ces paramètres selon votre fichier CSV
+CSV_FILE_PATH = "data/amazon.csv"        # ✅ Déjà fait !USER_COLUMN = "user_id"                  # Nom de la colonne utilisateur dans votre CSV
+USER_COLUMN = "user_id"                  # Nom de la colonne utilisateur dans votre CSV
+PRODUCT_COLUMN = "product_id"            # Nom de la colonne produit dans votre CSV
+RATING_COLUMN = "rating"                 # Nom de la colonne rating dans votre CSV
+TIMESTAMP_COLUMN = None                  # Pas de timestamp - génération automatique
+
+df = load_and_validate_csv_dataset(
+    csv_file_path=CSV_FILE_PATH,
+    user_col=USER_COLUMN,
+    product_col=PRODUCT_COLUMN, 
+    rating_col=RATING_COLUMN,
+    timestamp_col=TIMESTAMP_COLUMN
+)
+
+print("\n📋 Aperçu des données (premiers 20):")
+df.orderBy("timestamp").show(20, truncate=False)
 
 # -------------------------------
 # 3. Temporal Aggregates Implementation
@@ -408,11 +806,58 @@ if __name__ == "__main__":
         print("\n✅ Pipeline terminé avec succès!")
         print(f"🎯 Dataset prêt pour l'entraînement ML avec {df_final.count()} échantillons")
         
-        # Optionnel: sauvegarder le dataset
+        # Sauvegarde du dataset final
         print("\n💾 Sauvegarde du dataset final...")
-        df_final.write.mode("overwrite").parquet("ml_ready_dataset")
-        df_final.limit(50).write.mode("overwrite").option("header", "true").csv("ml_ready_dataset_sample")
-        print("✅ Dataset sauvegardé!")
+        
+        # Créer les dossiers si ils n'existent pas
+        import os
+        os.makedirs("output", exist_ok=True)
+        
+        try:
+            # Sauvegarder le dataset complet en Parquet (format optimisé)
+            print("� Sauvegarde Parquet...")
+            df_final.write.mode("overwrite").parquet("output/ml_ready_dataset.parquet")
+            print("✅ Dataset Parquet sauvegardé: output/ml_ready_dataset.parquet")
+            
+            # Sauvegarder un échantillon en CSV (pour faciliter l'inspection)
+            print("📄 Sauvegarde CSV échantillon...")
+            df_final.limit(100).coalesce(1).write.mode("overwrite")\
+                .option("header", "true")\
+                .csv("output/ml_ready_dataset_sample")
+            print("✅ Dataset CSV échantillon sauvegardé: output/ml_ready_dataset_sample")
+            
+            # Sauvegarder aussi un résumé des statistiques
+            print("📊 Génération du rapport de statistiques...")
+            stats_df = df_final.describe()
+            stats_df.coalesce(1).write.mode("overwrite")\
+                .option("header", "true")\
+                .csv("output/dataset_statistics")
+            print("✅ Statistiques sauvegardées: output/dataset_statistics")
+            
+            # Afficher l'emplacement des fichiers générés
+            print(f"\n📁 Fichiers générés dans le dossier: {os.path.abspath('output')}")
+            
+            # Lister les fichiers créés
+            if os.path.exists("output"):
+                print("📋 Contenu du dossier output:")
+                for root, dirs, files in os.walk("output"):
+                    for file in files:
+                        filepath = os.path.join(root, file)
+                        size = os.path.getsize(filepath)
+                        print(f"  📄 {filepath} ({size} bytes)")
+            
+        except Exception as e:
+            print(f"⚠️ Erreur lors de la sauvegarde: {e}")
+            print("💡 Tentative de sauvegarde alternative...")
+            
+            # Sauvegarde alternative si la première échoue
+            try:
+                df_final.toPandas().to_csv("ml_ready_dataset_backup.csv", index=False)
+                print("✅ Sauvegarde de secours CSV réussie: ml_ready_dataset_backup.csv")
+            except Exception as e2:
+                print(f"❌ Sauvegarde de secours échouée: {e2}")
+        
+        print("✅ Processus de sauvegarde terminé!")
         
     except Exception as e:
         print(f"❌ Erreur dans l'exécution du pipeline: {e}")
